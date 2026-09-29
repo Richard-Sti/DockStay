@@ -52,6 +52,11 @@ if CommandLine.arguments.contains("--self-test") {
 var displays: [Display] = []
 var eventTap: CFMachPort?
 var blocking = false
+// Dragging with any button held reaches the edge too, and can move the Dock.
+let moveTypes: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+// Keep App Nap from throttling the tap callback; a slow tap gets disabled and leaks events.
+let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                                                     reason: "Filtering pointer movement")
 
 func refreshDisplays() {
     var count: UInt32 = 0
@@ -71,7 +76,7 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
     if type == .tapDisabledByTimeout, blocking, let tap = eventTap {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
-    guard type == .mouseMoved, blocking, !event.flags.contains(.maskAlternate) else {
+    guard moveTypes.contains(type), blocking, !event.flags.contains(.maskAlternate) else {
         return Unmanaged.passUnretained(event)
     }
     let original = event.location
@@ -121,7 +126,7 @@ final class DockStay: NSObject, NSApplicationDelegate {
         }
         if eventTap == nil {
             // ponytail: blocks the edge gesture only; no automatic Dock relocation after wake.
-            let mask = CGEventMask(1) << CGEventType.mouseMoved.rawValue
+            let mask = moveTypes.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }
             guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                 options: .defaultTap, eventsOfInterest: mask, callback: callback, userInfo: nil),
                 let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {

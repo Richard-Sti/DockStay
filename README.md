@@ -34,11 +34,11 @@ Quit DockStay, then run these commands from the source directory to update the i
 cd /Users/rstiskalek/Tools/DockStay
 mkdir -p work/swift-module-cache
 xcrun swiftc -module-cache-path work/swift-module-cache DockStay.swift -o /Applications/DockStay.app/Contents/MacOS/DockStay
-codesign --force --sign - --identifier local.richard.DockStay /Applications/DockStay.app
+codesign --force --sign "DockStay Local Signing" --identifier local.richard.DockStay /Applications/DockStay.app
 /Applications/DockStay.app/Contents/MacOS/DockStay --self-test
 ```
 
-Rebuilding changes the app's ad hoc signature; macOS may require granting Accessibility permission again.
+The app is signed with the self-signed "DockStay Local Signing" certificate in the login keychain (valid until 2036), so the Accessibility grant survives rebuilds. If that certificate is lost, recreate one with the same name and re-grant Accessibility once.
 
 If signing reports forbidden Finder metadata, remove only that attribute from this generated app and retry signing:
 
