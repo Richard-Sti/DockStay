@@ -7,10 +7,11 @@ struct Display {
 }
 
 // Quartz coordinates start at the top left; increasing y moves down.
-func guardedPoint(_ point: CGPoint, downward: Double, displays: [Display],
+// No delta check: mouseEventDeltaY is an integer, so slow sub-point drags (e.g. window
+// resizing) read 0 while the pointer still creeps into the edge band.
+func guardedPoint(_ point: CGPoint, displays: [Display],
                   main: CGDirectDisplayID, margin: CGFloat = 3) -> CGPoint {
-    guard point.x.isFinite, point.y.isFinite, downward.isFinite, downward > 0,
-          margin.isFinite, margin > 0,
+    guard point.x.isFinite, point.y.isFinite, margin.isFinite, margin > 0,
           let primary = displays.first(where: { $0.id == main }),
           !primary.bounds.contains(point) else { return point }
     guard let display = displays.first(where: { $0.bounds.contains(point) }),
@@ -27,21 +28,19 @@ func selfTest() {
     let external = Display(id: 2, bounds: CGRect(x: -1200, y: -100, width: 1200, height: 900))
     let screens = [main, external]
     let edge = CGPoint(x: -500, y: 799)
-    assert(guardedPoint(edge, downward: 4, displays: screens, main: 1).y == 797)
-    assert(guardedPoint(edge, downward: -4, displays: screens, main: 1) == edge)
-    assert(guardedPoint(edge, downward: 0, displays: screens, main: 1) == edge)
-    assert(guardedPoint(edge, downward: 4, displays: screens, main: 2) == edge)
+    assert(guardedPoint(edge, displays: screens, main: 1).y == 797)
+    assert(guardedPoint(edge, displays: screens, main: 2) == edge)
     let primaryEdge = CGPoint(x: 500, y: 799)
-    assert(guardedPoint(primaryEdge, downward: 4, displays: screens, main: 1) == primaryEdge)
+    assert(guardedPoint(primaryEdge, displays: screens, main: 1) == primaryEdge)
     let middle = CGPoint(x: -500, y: 500)
-    assert(guardedPoint(middle, downward: 4, displays: screens, main: 1) == middle)
+    assert(guardedPoint(middle, displays: screens, main: 1) == middle)
     let lower = Display(id: 3, bounds: CGRect(x: -1200, y: 800, width: 1200, height: 800))
-    assert(guardedPoint(edge, downward: 4, displays: screens + [lower], main: 1) == edge)
-    assert(guardedPoint(edge, downward: 4, displays: [], main: 1) == edge)
-    assert(guardedPoint(edge, downward: 4, displays: screens, main: 99) == edge)
-    assert(guardedPoint(edge, downward: .nan, displays: screens, main: 1) == edge)
-    assert(guardedPoint(edge, downward: 4, displays: screens, main: 1, margin: 0) == edge)
-    print("DockStay self-test passed: secondary edge, primary display, direction, display crossing, missing display and invalid input.")
+    assert(guardedPoint(edge, displays: screens + [lower], main: 1) == edge)
+    assert(guardedPoint(edge, displays: [], main: 1) == edge)
+    assert(guardedPoint(edge, displays: screens, main: 99) == edge)
+    assert(guardedPoint(CGPoint(x: CGFloat.nan, y: 799), displays: screens, main: 1).x.isNaN)
+    assert(guardedPoint(edge, displays: screens, main: 1, margin: 0) == edge)
+    print("DockStay self-test passed: secondary edge, primary display, display crossing, missing display and invalid input.")
 }
 
 if CommandLine.arguments.contains("--self-test") {
@@ -80,8 +79,7 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
         return Unmanaged.passUnretained(event)
     }
     let original = event.location
-    let guarded = guardedPoint(original, downward: event.getDoubleValueField(.mouseEventDeltaY),
-                               displays: displays, main: CGMainDisplayID())
+    let guarded = guardedPoint(original, displays: displays, main: CGMainDisplayID())
     if guarded != original {
         event.location = guarded
         event.setDoubleValueField(.mouseEventDeltaY, value: 0)

@@ -10,7 +10,7 @@ An experimental native macOS helper for keeping the bottom Dock on the main disp
 4. Open DockStay from Applications or with the command below. It needs Accessibility permission to filter pointer movement. In System Settings → Privacy & Security → Accessibility, click +, add `/Applications/DockStay.app`, and enable it after reviewing the source. This permission allows control of other apps. Then choose Start blocking from its pin menu.
 5. The pin menu also has Pause blocking and Quit. Quitting removes the filter immediately.
 
-The helper moves downward mouse events three logical points above the bottom edge of other displays. It leaves the main display and crossings into a display directly below untouched. Hold Option to bypass the guard temporarily. Normal clicks, drags, scrolling and keyboard events are not filtered. It has no network code, input log or persistent Dock preference changes.
+The helper keeps pointer movement and drags at least three logical points above the bottom edge of other displays. It leaves the main display and crossings into a display directly below untouched. Hold Option to bypass the guard temporarily. Clicks, scrolling and keyboard events are not filtered. It has no network code, input log or persistent Dock preference changes.
 
 Launch the installed copy:
 
