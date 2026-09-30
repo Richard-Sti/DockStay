@@ -72,7 +72,7 @@ func refreshDisplays() {
 }
 
 let callback: CGEventTapCallBack = { _, type, event, _ in
-    if type == .tapDisabledByTimeout, blocking, let tap = eventTap {
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, blocking, let tap = eventTap {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
     guard moveTypes.contains(type), blocking, !event.flags.contains(.maskAlternate) else {
