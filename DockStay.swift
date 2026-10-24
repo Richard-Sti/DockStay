@@ -17,7 +17,7 @@ func guardedPoint(_ point: CGPoint, displays: [Display],
     guard let display = displays.first(where: { $0.bounds.contains(point) }),
           point.y > display.bounds.maxY - margin else { return point }
     // Preserve movement into a display immediately below this one.
-    let below = CGPoint(x: point.x, y: display.bounds.maxY + 1)
+    let below = CGPoint(x: point.x, y: display.bounds.maxY)
     guard !displays.contains(where: { $0.id != display.id && $0.bounds.contains(below) })
         else { return point }
     return CGPoint(x: point.x, y: display.bounds.maxY - margin)
@@ -36,16 +36,41 @@ func selfTest() {
     assert(guardedPoint(middle, displays: screens, main: 1) == middle)
     let lower = Display(id: 3, bounds: CGRect(x: -1200, y: 800, width: 1200, height: 800))
     assert(guardedPoint(edge, displays: screens + [lower], main: 1) == edge)
+    let thinLower = Display(id: 3, bounds: CGRect(x: -1200, y: 800, width: 1200, height: 1))
+    assert(guardedPoint(edge, displays: screens + [thinLower], main: 1) == edge)
+    let gap = Display(id: 3, bounds: CGRect(x: -1200, y: 801, width: 1200, height: 800))
+    assert(guardedPoint(edge, displays: screens + [gap], main: 1).y == 797)
+    let partial = Display(id: 3, bounds: CGRect(x: -600, y: 800, width: 600, height: 800))
+    assert(guardedPoint(edge, displays: screens + [partial], main: 1) == edge)
+    assert(guardedPoint(CGPoint(x: -900, y: 799), displays: screens + [partial], main: 1).y == 797)
     assert(guardedPoint(edge, displays: [], main: 1) == edge)
     assert(guardedPoint(edge, displays: screens, main: 99) == edge)
     assert(guardedPoint(CGPoint(x: CGFloat.nan, y: 799), displays: screens, main: 1).x.isNaN)
     assert(guardedPoint(edge, displays: screens, main: 1, margin: 0) == edge)
-    print("DockStay self-test passed: secondary edge, primary display, display crossing, missing display and invalid input.")
-}
-
-if CommandLine.arguments.contains("--self-test") {
-    selfTest()
-    exit(0)
+    assert(!blockingActivityOptions.contains(.idleSystemSleepDisabled))
+    displays = [Display(id: CGMainDisplayID(), bounds: main.bounds),
+                Display(id: CGMainDisplayID() ^ 1, bounds: external.bounds)]
+    blocking = true
+    defer { displays = []; blocking = false }
+    // The callback never reads its proxy; these events are never posted to macOS.
+    let unusedProxy = OpaquePointer(bitPattern: 1)!
+    for type in moveTypes {
+        let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                            mouseCursorPosition: edge, mouseButton: .left)!
+        event.flags = []
+        _ = callback(unusedProxy, type, event, nil)
+        assert(event.location.y == 797)
+        event.location = edge
+        event.flags = .maskAlternate
+        _ = callback(unusedProxy, type, event, nil)
+        assert(event.location == edge)
+        event.flags = []
+        blocking = false
+        _ = callback(unusedProxy, type, event, nil)
+        assert(event.location == edge)
+        blocking = true
+    }
+    print("DockStay self-test passed: edges, screen crossings, gaps, invalid input, drags, Option bypass, pause and sleep policy.")
 }
 
 var displays: [Display] = []
@@ -53,9 +78,8 @@ var eventTap: CFMachPort?
 var blocking = false
 // Dragging with any button held reaches the edge too, and can move the Dock.
 let moveTypes: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-// Keep App Nap from throttling the tap callback; a slow tap gets disabled and leaks events.
-let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
-                                                     reason: "Filtering pointer movement")
+// Avoid App Nap while filtering, without preventing idle system sleep.
+let blockingActivityOptions: ProcessInfo.ActivityOptions = [.userInitiatedAllowingIdleSystemSleep, .latencyCritical]
 
 func refreshDisplays() {
     var count: UInt32 = 0
@@ -90,11 +114,11 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
 final class DockStay: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var toggleItem: NSMenuItem!
+    var eventSource: CFRunLoopSource?
+    var activity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "DockStay")
-        statusItem.button?.toolTip = "DockStay: guard other displays' bottom edges"
         let menu = NSMenu()
         let heading = NSMenuItem(title: "DockStay — main display", action: nil, keyEquivalent: "")
         heading.isEnabled = false
@@ -102,6 +126,9 @@ final class DockStay: NSObject, NSApplicationDelegate {
         toggleItem = NSMenuItem(title: "Start blocking", action: #selector(toggle), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+        let hint = NSMenuItem(title: "Hold Option to reach a guarded edge", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        menu.addItem(hint)
         let quit = NSMenuItem(title: "Quit DockStay", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -109,10 +136,14 @@ final class DockStay: NSObject, NSApplicationDelegate {
         refreshDisplays()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke),
+            name: NSWorkspace.didWakeNotification, object: nil)
+        updateStatus()
         start()
     }
 
     func start() {
+        guard !blocking else { return }
         guard AXIsProcessTrusted() else {
             let alert = NSAlert()
             alert.messageText = "DockStay needs Accessibility access"
@@ -123,7 +154,7 @@ final class DockStay: NSObject, NSApplicationDelegate {
             return
         }
         if eventTap == nil {
-            // ponytail: blocks the edge gesture only; no automatic Dock relocation after wake.
+            // shortcut: filters the edge gesture only; revisit if macOS adds a Dock pinning API.
             let mask = moveTypes.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }
             guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                 options: .defaultTap, eventsOfInterest: mask, callback: callback, userInfo: nil),
@@ -135,28 +166,57 @@ final class DockStay: NSObject, NSApplicationDelegate {
                 return
             }
             eventTap = tap
+            eventSource = source
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
         blocking = true
+        activity = ProcessInfo.processInfo.beginActivity(options: blockingActivityOptions,
+                                                         reason: "Filtering pointer movement")
         CGEvent.tapEnable(tap: eventTap!, enable: true)
-        toggleItem.title = "Pause blocking"
+        updateStatus()
+    }
+
+    func updateStatus() {
+        toggleItem.title = blocking ? "Pause blocking" : "Start blocking"
+        statusItem.button?.image = NSImage(systemSymbolName: blocking ? "pin.fill" : "pause.circle",
+            accessibilityDescription: blocking ? "DockStay blocking" : "DockStay paused")
+        statusItem.button?.toolTip = blocking
+            ? "DockStay: blocking secondary bottom edges — hold Option to bypass"
+            : "DockStay: paused"
+    }
+
+    func pause() {
+        blocking = false
+        if let tap = eventTap { CFMachPortInvalidate(tap) }
+        eventTap = nil
+        if let source = eventSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        eventSource = nil
+        if let activity = activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        updateStatus()
     }
 
     @objc func toggle() {
-        if blocking {
-            blocking = false
-            if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: false) }
-            toggleItem.title = "Start blocking"
-        } else { start() }
+        if blocking { pause() } else { start() }
     }
 
     @objc func screensChanged() { refreshDisplays() }
 
+    @objc func woke() {
+        refreshDisplays()
+        if blocking { pause(); start() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { pause() }
+
     @objc func quit() {
-        blocking = false
-        if let tap = eventTap { CFMachPortInvalidate(tap) }
         NSApp.terminate(nil)
     }
+}
+
+if CommandLine.arguments.contains("--self-test") {
+    selfTest()
+    exit(0)
 }
 
 let app = NSApplication.shared
