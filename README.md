@@ -10,7 +10,22 @@ An experimental native macOS helper for keeping the bottom Dock on the main disp
 4. Open DockStay from Applications or with the command below. It needs Accessibility permission to filter pointer movement. In System Settings → Privacy & Security → Accessibility, click +, add `/Applications/DockStay.app`, and enable it after reviewing the source. This permission allows control of other apps. Then choose Start blocking from its pin menu.
 5. The pin menu also has Pause blocking and Quit, with a reminder of the Option bypass. A pause icon means blocking is off. Pausing or quitting removes the filter and releases its activity request.
 
+With only one display, DockStay releases the mouse filter and its activity request. Blocking resumes when a second display connects unless you paused it. The shortcuts remain registered.
+
 The helper keeps pointer movement and drags at least three logical points above the bottom edge of other displays. It leaves the main display and crossings into a display directly below untouched. Hold Option to bypass the guard temporarily. Clicks, scrolling and keyboard events are not filtered. It has no network code, input log or persistent Dock preference changes.
+
+Press **Control–Command–Left/Right** to focus the nearest visible window in that direction with overlapping vertical bounds.
+For example, with Mail on the left and Slack on the right, Control–Command–Right focuses Slack.
+Press **Control–Option–Command–M** to move the focused native full-screen app to the next display and keep it full screen there.
+Displays are ordered left to right (then top to bottom) and the order wraps, so with two displays a second press moves the app back.
+DockStay uses public Accessibility attributes: it exits full screen, waits for the Space transition, moves that same window, re-enters full screen and checks which display it landed on.
+If focus moves to another window during the transition, or the move does not land, the window returns to full screen on its original display.
+With one display, or a window that is not in native full screen, nothing happens and macOS beeps.
+The shortcuts also work while Dock blocking is paused and appear in the pin menu.
+DockStay registers just these three global shortcuts.
+
+The top of the pin menu is a cheat sheet of keyboard shortcuts for working without the mouse: DockStay, Rectangle (recommended defaults), macOS and iTerm.
+It is a static list (`cheatSheet` in `DockStay.swift`); edit it and rebuild when your shortcuts change.
 
 Launch the installed copy:
 
@@ -35,6 +50,7 @@ The coordinate guard and synthetic movement events are covered by a runnable sel
 - The guard assumes a bottom Dock; it still guards the bottom if you move your Dock to the left or right.
 - Displays directly below another display remain reachable across their shared edge, so that edge is deliberately unguarded.
 - Moving the Dock by holding Option, or through software that moves the pointer, can bypass the workaround.
+- The full-screen move relies on the app honouring the `AXFullScreen` attribute; apps that do not expose it are left alone. Each move takes a couple of seconds because macOS animates the Space transitions out and back.
 - If Accessibility access is revoked, restore it and choose Pause blocking then Start blocking, or reopen DockStay.
 
 ## Rebuild and check
